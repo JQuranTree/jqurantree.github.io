@@ -1,0 +1,86 @@
+name: Deploy JQuranTree docs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # The book and the API documentation are both built from the sources in
+  # JQuranTree/jqurantree, and a push there cannot trigger a workflow here,
+  # so rebuild once a day. Use "Run workflow" for anything more urgent.
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the site repository
+        uses: actions/checkout@v7
+
+      - name: Check out the library
+        uses: actions/checkout@v7
+        with:
+          repository: JQuranTree/jqurantree
+          path: jqurantree
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: jqurantree/pom.xml
+
+      # The javadoc plugin is declared under <reporting> in pom.xml, whose
+      # configuration is not applied to a direct CLI invocation, so the title
+      # and footer are passed here instead. doclint is disabled because the
+      # 2009-era doc comments do not pass a modern JDK's HTML validation, and
+      # the Java sources are deliberately left untouched.
+      - name: Build Javadoc
+        working-directory: jqurantree
+        run: >
+          mvn -B org.apache.maven.plugins:maven-javadoc-plugin:3.11.2:javadoc
+          -Ddoclint=none
+          -Ddoctitle="JQuranTree API Documentation"
+          -Dwindowtitle="JQuranTree API Documentation"
+          -Dbottom='Copyright&copy; Kais Dukes, 2009. All Rights Reserved.'
+
+      - name: Set up mdBook
+        uses: peaceiris/actions-mdbook@v2
+        with:
+          mdbook-version: latest
+
+      - name: Build book
+        run: mdbook build jqurantree/docs
+
+      - name: Assemble site
+        run: |
+          mkdir -p site
+          cp -r jqurantree/docs/book/. site/
+          mkdir -p site/api
+          cp -r jqurantree/target/reports/apidocs/. site/api/
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
